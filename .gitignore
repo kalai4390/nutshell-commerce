@@ -1,0 +1,51 @@
+# --- Secrets / local config ---
+.env
+.env.*
+!.env.example
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# --- Node / Next.js ---
+node_modules/
+.next/
+out/
+dist/
+build/
+.npm/
+.pnpm-store/
+.yarn/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# --- Local data / volumes ---
+seed/images/*.jpg
+seed/images/*.png
+seed/images/*.webp
+*.sqlite
+*.db
+pgdata/
+ollama-data/
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Coverage / test artifacts ---
+coverage/
+.coverage
+htmlcov/

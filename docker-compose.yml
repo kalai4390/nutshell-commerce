@@ -1,0 +1,151 @@
+# Production-shaped base compose. Dev hot-reload + source mounts live in
+# docker-compose.override.yml (auto-merged by `docker compose up`).
+# Deploy on Ubuntu with:
+#   docker compose -f docker-compose.yml up -d --build
+# (omit override; production uses image CMDs, restart policies, no volume mounts).
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-cashew}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cashew}
+      POSTGRES_DB: ${POSTGRES_DB:-cashew}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Do NOT expose 5432 to the host in production.
+    expose:
+      - "5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cashew}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    expose:
+      - "6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    expose:
+      - "11434"
+    volumes:
+      - ollama:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    # On a GPU host, uncomment to enable NVIDIA passthrough (requires nvidia-container-toolkit on the host).
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
+
+  ollama-init:
+    image: ollama/ollama:latest
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: /bin/sh
+    command: >
+      -c "
+      OLLAMA_HOST=http://ollama:11434 ollama pull llama3.2:3b &&
+      OLLAMA_HOST=http://ollama:11434 ollama pull llama-guard3:1b &&
+      OLLAMA_HOST=http://ollama:11434 ollama pull nomic-embed-text &&
+      echo 'Models pulled.'
+      "
+    restart: "no"
+
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    image: cashew-api:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cashew}:${POSTGRES_PASSWORD:-cashew}@db:5432/${POSTGRES_DB:-cashew}
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_HOST: http://ollama:11434
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_ALGORITHM: HS256
+      ACCESS_TTL_MIN: 15
+      REFRESH_TTL_DAYS: 30
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://yourdomain.example}
+      FARMER_EMAIL: ${FARMER_EMAIL:-farmer@cashew.local}
+      FARMER_PASSWORD: ${FARMER_PASSWORD:-changeme123}
+      ENV: ${ENV:-prod}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    expose:
+      - "8000"
+
+  worker:
+    image: cashew-api:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cashew}:${POSTGRES_PASSWORD:-cashew}@db:5432/${POSTGRES_DB:-cashew}
+      REDIS_URL: redis://redis:6379/0
+      OLLAMA_HOST: http://ollama:11434
+      ENV: ${ENV:-prod}
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      api:
+        condition: service_started
+    command: arq app.worker.tasks.WorkerSettings
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    image: cashew-web:latest
+    restart: unless-stopped
+    environment:
+      NEXT_PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8000}
+      API_URL_INTERNAL: http://api:8000
+      NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${STRIPE_PUBLISHABLE_KEY:-}
+      NODE_ENV: production
+    depends_on:
+      - api
+    # Public ingress: in production, terminate TLS at Caddy/Nginx and proxy to web:3000.
+    # See `caddy/Caddyfile` example in README.
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+
+  # Stripe CLI sidecar — local dev only. Listens to test-mode events and forwards to api.
+  # `docker compose --profile stripe up stripe-cli`. NOT for production (use real Stripe
+  # webhooks pointed at https://yourdomain/webhooks/stripe).
+  stripe-cli:
+    image: stripe/stripe-cli:latest
+    depends_on:
+      - api
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY:-}
+    command: listen --api-key ${STRIPE_SECRET_KEY:-} --forward-to http://api:8000/webhooks/stripe
+    profiles:
+      - stripe
+
+volumes:
+  pgdata:
+  ollama:

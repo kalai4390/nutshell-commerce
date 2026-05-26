@@ -1,0 +1,13 @@
+# Example Caddyfile for terminating TLS in front of the stack on Ubuntu.
+# Caddy auto-provisions Let's Encrypt certs. Run Caddy on the host (apt install caddy)
+# or as an extra docker service that joins this compose network.
+#
+#   yourdomain.example {
+#       encode zstd gzip
+#       reverse_proxy /api/* api:8000
+#       reverse_proxy /webhooks/* api:8000
+#       reverse_proxy * web:3000
+#   }
+#
+# If Caddy runs on the host (not in compose), use 127.0.0.1:8000 / :3000 and bind
+# api/web ports to localhost only in docker-compose.yml.

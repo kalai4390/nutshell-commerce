@@ -1,0 +1,1 @@
+# Mkdir public so the Dockerfile COPY doesn't fail before assets exist
