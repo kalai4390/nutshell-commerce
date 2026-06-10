@@ -9,6 +9,8 @@ services:
       - ./api:/app
     environment:
       ENV: dev
+      TRUST_PROXY_HEADERS: "false"
+      ALLOWED_HOSTS: "*"
 
   worker:
     command: arq app.worker.tasks.WorkerSettings

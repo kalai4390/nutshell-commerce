@@ -87,9 +87,15 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-https://yourdomain.example}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-*}
+      TRUST_PROXY_HEADERS: ${TRUST_PROXY_HEADERS:-true}
       FARMER_EMAIL: ${FARMER_EMAIL:-farmer@cashew.local}
       FARMER_PASSWORD: ${FARMER_PASSWORD:-changeme123}
-      ENV: ${ENV:-prod}
+      ENV: ${ENV:-production}
+      API_WORKERS: ${API_WORKERS:-4}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-20}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-30}
+      OLLAMA_MAX_CONCURRENCY: ${OLLAMA_MAX_CONCURRENCY:-8}
     depends_on:
       db:
         condition: service_healthy
@@ -97,6 +103,11 @@ services:
         condition: service_healthy
     expose:
       - "8000"
+    deploy:
+      resources:
+        limits:
+          cpus: "${API_CPUS:-2}"
+          memory: ${API_MEMORY:-1g}
 
   worker:
     image: cashew-api:latest
@@ -105,7 +116,8 @@ services:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-cashew}:${POSTGRES_PASSWORD:-cashew}@db:5432/${POSTGRES_DB:-cashew}
       REDIS_URL: redis://redis:6379/0
       OLLAMA_HOST: http://ollama:11434
-      ENV: ${ENV:-prod}
+      OLLAMA_MAX_CONCURRENCY: ${OLLAMA_MAX_CONCURRENCY:-8}
+      ENV: ${ENV:-production}
     depends_on:
       db:
         condition: service_healthy

@@ -15,12 +15,13 @@ from typing import Annotated, AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.chat import guardrails, rag
 from app.chat.dispatcher import dispatch
-from app.chat.ollama_client import get_ollama
+from app.chat.ollama_client import OllamaOverloaded, get_ollama
 from app.chat.tools import schemas_for
 from app.core.db import SessionLocal
 from app.core.deps import get_current_user_optional
@@ -59,6 +60,14 @@ def _sse(event: str, data: dict | str) -> bytes:
     if isinstance(data, dict):
         data = json.dumps(data, ensure_ascii=False)
     return f"event: {event}\ndata: {data}\n\n".encode("utf-8")
+
+
+@router.get("/health")
+async def chat_health():
+    """Readiness probe for the local LLM. Returns 503 until models are pulled."""
+    status_info = await get_ollama().health()
+    code = status.HTTP_200_OK if status_info.get("models_ready") else status.HTTP_503_SERVICE_UNAVAILABLE
+    return JSONResponse(status_info, status_code=code)
 
 
 async def _ensure_session(db: AsyncSession, *, user_id: uuid.UUID, role: str, session_id: str | None) -> ChatSession:
@@ -143,6 +152,10 @@ async def chat_stream(
             for round_idx in range(MAX_TOOL_ROUNDS):
                 try:
                     res = await client.chat(messages=messages, tools=tool_schemas, stream=False)
+                except OllamaOverloaded:
+                    yield _sse("error", {"message": "The assistant is busy right now. Please try again in a moment."})
+                    yield _sse("done", {})
+                    return
                 except Exception as e:
                     log.exception("ollama chat failed")
                     yield _sse("error", {"message": f"model unavailable: {e}"})
@@ -184,6 +197,10 @@ async def chat_stream(
                         yield _sse("token", {"t": piece})
                     if chunk.get("done"):
                         break
+            except OllamaOverloaded:
+                yield _sse("error", {"message": "The assistant is busy right now. Please try again in a moment."})
+                yield _sse("done", {})
+                return
             except Exception as e:
                 log.exception("ollama stream failed")
                 yield _sse("error", {"message": f"stream failed: {e}"})

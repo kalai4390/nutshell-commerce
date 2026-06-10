@@ -23,9 +23,26 @@ log = logging.getLogger("uvicorn")
 DEFAULT_RULES: tuple[tuple[str, int, int], ...] = (
     ("/auth/login", 10, 60),
     ("/auth/register", 5, 300),
+    ("/auth/refresh", 60, 60),
     ("/chat/stream", 20, 60),
     ("/webhooks/stripe", 120, 60),
 )
+
+
+def _client_ip(request: Request) -> str:
+    """Resolve the caller's IP.
+
+    Behind a trusted reverse proxy we honor the left-most X-Forwarded-For entry
+    (the original client). When proxy headers are NOT trusted we use the direct
+    socket peer, so a client cannot spoof X-Forwarded-For to dodge limits.
+    """
+    if settings.TRUST_PROXY_HEADERS:
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            first = xff.split(",")[0].strip()
+            if first:
+                return first
+    return request.client.host if request.client else "unknown"
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -57,7 +74,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         client = await self._client()
         if client is None:
             return await call_next(request)
-        ip = request.client.host if request.client else "unknown"
+        ip = _client_ip(request)
         bucket = int(time.time()) // window
         key = f"rl:{request.url.path}:{ip}:{bucket}"
         try:

@@ -24,7 +24,7 @@ async def simulate_paid(
     payload: MarkPaidIn,
     db: Annotated[AsyncSession, Depends(get_db)],
 ):
-    if settings.ENV == "production":
+    if settings.is_production:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "disabled in production")
     if not payload.payment_intent_id.startswith("mock_pi_"):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "only mock_pi_* allowed; use real Stripe webhook in non-mock mode")
